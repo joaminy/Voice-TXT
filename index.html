@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self' https://generativelanguage.googleapis.com https://api.openai.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>음성 → TXT</title>
+<meta name="description" content="녹음 파일을 받아 적어 텍스트(.txt)로 저장하는 앱. 한국어 인식이 정확한 음성인식 AI(Google Gemini 또는 OpenAI)를 씁니다.">
+<meta name="theme-color" content="#0f6b5c">
+<meta name="app-build" content="2026.12.14 01:00">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="음성→TXT">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>음성 → TXT</h1>
+      <p class="lede">녹음 파일을 받아 적어 텍스트(.txt) 파일로 저장합니다. 한국어 인식이 정확한 음성인식 AI(Google Gemini 또는 OpenAI)를 씁니다.</p>
+    </div>
+    <div class="privacy-box">
+      <p class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>녹음은 고른 음성인식 회사로만 보내고, 받아 적은 글은 이 기기에만 보관합니다.</p>
+      <p class="app-status" id="appStatus"></p>
+    </div>
+  </header>
+
+  <div class="install" id="installBar" hidden>
+    <div class="install-text"><b>홈 화면에 앱으로 설치</b><span id="installHint"></span></div>
+    <button id="installBtn" class="btn primary" type="button" hidden>앱 설치</button>
+    <button id="installClose" class="icon-btn" type="button" aria-label="설치 안내 닫기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+  </div>
+
+  <div class="setup" id="setupCard" hidden>
+    <div><b>처음 한 번 설정이 필요합니다.</b> <span id="setupMsg">음성인식 회사의 API 키를 넣어 주세요. 키는 이 기기에만 저장됩니다.</span></div>
+    <button class="btn primary" type="button" data-open-settings>설정 열기</button>
+  </div>
+
+  <main class="layout">
+    <section class="panel" aria-label="넣기와 설정">
+      <div class="block">
+        <h2><span class="step">1</span>녹음 파일 넣기</h2>
+        <div class="drop" id="dropZone">
+          <input id="fileInput" type="file" accept="audio/*,video/mp4,.m4a,.mp3,.wav,.aac,.ogg,.oga,.opus,.webm,.flac,.mp4,.3gp,.3ga,.amr" multiple class="sr-only">
+          <label for="fileInput" class="btn primary big">녹음 파일 선택</label>
+          <span>여러 개를 한 번에 고를 수 있습니다. 갤럭시 ‘녹음’ 앱의 파일은 <b>내 파일 → 내장 저장공간 → Recordings → Voice Recorder</b>에 있습니다. 앱으로 설치하면 녹음 앱에서 파일을 길게 누른 뒤 <b>공유 → 음성→TXT</b>로 바로 보낼 수 있습니다.</span>
+        </div>
+      </div>
+
+      <div class="block">
+        <h2><span class="step">2</span>받아 적기 설정</h2>
+        <div class="field">
+          <span class="flabel" id="engLabel"><b>음성인식 엔진</b></span>
+          <div class="seg" role="radiogroup" aria-labelledby="engLabel">
+            <label><input type="radio" name="engine" value="gemini"><span>Google Gemini</span></label>
+            <label><input type="radio" name="engine" value="openai"><span>OpenAI</span></label>
+          </div>
+        </div>
+        <div class="keyline"><span id="keyStatus"></span><button class="btn small" type="button" data-open-settings>API 키·엔진 설정</button></div>
+
+        <div class="field-row">
+          <label for="optLang">말하는 언어</label>
+          <select id="optLang">
+            <option value="ko+en">한국어 (영어 낱말이 섞여도 됨)</option>
+            <option value="ko">한국어만</option>
+            <option value="auto">자동 감지</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label for="optVocab"><b>단어 힌트</b> <small>사람 이름·전문용어·약어를 한 줄에 하나씩 (100개 이내가 가장 좋음)</small></label>
+          <textarea id="optVocab" rows="4" placeholder="예:&#10;홍길동&#10;로르샤하&#10;MMPI-2" spellcheck="false" autocapitalize="off"></textarea>
+          <p class="hint" id="vocabCount"></p>
+          <p class="hint warn" id="vocabNote" hidden>화자 구분을 켜면 Gemini에서는 단어 힌트가 적용되지 않습니다.</p>
+        </div>
+
+        <div class="field" id="contextField">
+          <label for="optContext"><b>녹음 설명</b> <small>(선택) 무슨 녹음인지 한 줄로 — OpenAI가 문맥으로 씁니다</small></label>
+          <input id="optContext" type="text" placeholder="예: 팀 주간 회의, 심리평가 결과 상담" autocomplete="off">
+        </div>
+
+        <div class="checks">
+          <label class="check" id="speakersRow"><input type="checkbox" id="optSpeakers"><span>말한 사람 구분 <small>(화자 1, 화자 2… · Gemini 전용 · 3명 이상은 덜 정확)</small></span></label>
+          <label class="check"><input type="checkbox" id="optTimes"><span>시간 표시 <small id="timesNote">([12:34])</small></span></label>
+          <label class="check"><input type="checkbox" id="optLines"><span>문장마다 줄 바꾸기</span></label>
+        </div>
+
+        <fieldset class="opts" id="styleField">
+          <legend>받아 적는 방식 <small>(Gemini)</small></legend>
+          <label class="choice"><input type="radio" name="style" value="verbatim"><span><b>말 그대로</b><small>‘음, 어’ 같은 군말과 반복까지 그대로 적습니다. 기록·인용용.</small></span></label>
+          <label class="choice"><input type="radio" name="style" value="smart"><span><b>읽기 좋게 다듬기</b><small>군말·반복을 빼고 문단을 나눕니다. 화자 구분과 함께 쓸 수 없습니다.</small></span></label>
+        </fieldset>
+
+        <details class="adv">
+          <summary>고급 설정</summary>
+          <fieldset class="opts">
+            <legend>보내는 소리 형식</legend>
+            <label class="choice"><input type="radio" name="upload" value="opus"><span><b>압축(Opus, 권장)</b><small>1시간에 약 14 MB. 음성인식 정확도는 거의 같고 데이터를 적게 씁니다.</small></span></label>
+            <label class="choice"><input type="radio" name="upload" value="wav"><span><b>무손실(WAV)</b><small>1시간에 약 115 MB. Wi-Fi에서만 권합니다.</small></span></label>
+          </fieldset>
+          <div class="field-row"><label for="optGModel">Gemini 모델</label><input id="optGModel" type="text" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+          <div class="field-row"><label for="optOModel">OpenAI 모델</label><input id="optOModel" type="text" spellcheck="false" autocapitalize="off" autocomplete="off"></div>
+          <label class="check"><input type="checkbox" id="optWin"><span>옛 Windows 메모장용으로 저장 <small>(BOM·CRLF — 글자가 깨져 보일 때만)</small></span></label>
+          <button class="btn small" type="button" id="resetOpts">설정 처음값으로</button>
+        </details>
+      </div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-run">
+      <div class="out-head">
+        <h2 id="h-run"><span class="step">3</span>변환</h2>
+        <div class="bulk">
+          <button id="startBtn" class="btn primary" type="button" disabled>변환 시작</button>
+          <button id="stopBtn" class="btn danger" type="button" hidden>중지</button>
+          <button id="clearBtn" class="btn" type="button" hidden>목록 비우기</button>
+        </div>
+      </div>
+      <p class="summary" id="summary">아직 넣은 녹음이 없습니다. 위에서 녹음 파일을 고르세요.</p>
+      <ul class="jobs" id="jobList"></ul>
+    </section>
+
+    <section class="panel" aria-labelledby="h-hist" id="histPanel">
+      <div class="out-head">
+        <h2 id="h-hist">지난 결과 <span class="hint" id="histCount"></span></h2>
+        <button class="btn small danger" type="button" id="histClear" hidden>모두 지우기</button>
+      </div>
+      <p class="empty" id="histEmpty">변환을 마치면 결과가 여기에 쌓입니다(이 기기에만 저장).</p>
+      <ul class="hist" id="histList"></ul>
+    </section>
+
+    <section class="panel help-panel">
+      <details class="help">
+        <summary>도움말 · 비용 · 개인정보</summary>
+        <dl class="faq">
+          <dt>어떻게 작동하나요?</dt>
+          <dd>녹음 파일을 이 기기 안에서 풀어 16 kHz 한 채널 소리로 바꾸고, 말이 끊긴 쉼에서 몇 분 단위 구간으로 나눕니다. 작은 소리는 조금 키우고, 구간마다 압축해 고른 음성인식 회사(Google 또는 OpenAI)로 보내 받아 적은 글을 받습니다. 받아 적은 글은 이 기기에만 저장합니다. 몇 시간짜리 녹음도 됩니다.</dd>
+          <dt>인식률을 높이려면?</dt>
+          <dd>① <b>단어 힌트</b>에 사람 이름·전문용어·약어를 적으세요. 가장 효과가 큽니다. ② 영어 낱말이 섞이면 언어를 ‘한국어 (영어 낱말이 섞여도 됨)’로 두세요. ③ 녹음할 때 휴대폰을 말하는 사람 가까이 두고, 바람·에어컨·키보드 소리를 피하세요. ④ 같은 녹음을 다른 엔진으로도 변환해 더 나은 쪽을 쓰세요. ⑤ 화자 구분·시간 표시는 필요할 때만 켜세요(화자 구분을 켜면 Gemini에서 단어 힌트가 빠지고, 시간 표시를 켜면 구간이 짧아집니다).</dd>
+          <dt>API 키는 어디서 받나요?</dt>
+          <dd><b>Gemini</b>: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>에서 Google 계정으로 로그인한 뒤 ‘Create API key’를 누릅니다. 만든 키에 마우스를 올려(또는 눌러) ‘Add restrictions → Restrict to Gemini API only’로 제한해 두면 더 안전합니다. 결제를 연결하지 않으면 무료 등급이고, 결제를 연결했다면 Google Cloud 콘솔에서 예산 알림을 걸어 두세요.<br><b>OpenAI</b>: <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">platform.openai.com/api-keys</a>에서 새 키를 만들고, 결제(Billing) 화면에서 크레딧을 충전해야 쓸 수 있습니다. 쓸 만큼만 충전해 두면 키가 새어 나가도 피해가 그 안에서 그칩니다.</dd>
+          <dt>비용은 얼마인가요? <small>(2026년 12월 기준, 바뀔 수 있음)</small></dt>
+          <dd><b>Gemini 3.5 Transcribe</b>: 무료 등급은 0원(사용량 제한 있음). 유료 등급은 1분에 약 0.005달러, 1시간에 약 0.3달러입니다.<br><b>OpenAI gpt-transcribe</b>: 1분에 0.0045달러, 1시간에 약 0.27달러입니다.</dd>
+          <dt>녹음 내용은 어디로 가나요?</dt>
+          <dd>고른 회사로만 갑니다. <b>Gemini 무료 등급</b>에서는 보낸 녹음과 결과가 Google의 제품 개선에 쓰일 수 있고, 결제를 연결한 유료 등급에서는 쓰이지 않습니다. <b>OpenAI</b>는 API로 받은 데이터를 학습에 쓰지 않으며, 음성 변환 요청은 보관하지 않는다고 안내합니다. 상담·검사·회의처럼 민감한 녹음은 당사자 동의와 기관 규정을 먼저 확인하세요. 이 앱은 녹음을 다른 곳에 보내거나 남기지 않습니다(받아 적은 글과 설정만 이 기기에 저장).</dd>
+          <dt>API 키는 안전한가요?</dt>
+          <dd>키는 이 기기의 브라우저 저장소에만 있고, 받아 적기를 요청할 때 해당 회사 주소로만 보냅니다. 이 화면에는 Google·OpenAI의 음성인식 주소 말고는 통신하지 못하게 막는 보안 정책(CSP)이 걸려 있습니다. 휴대폰을 다른 사람과 같이 쓰면 설정에서 ‘키 지우기’를 누르세요.</dd>
+          <dt>변환하는 동안 주의할 점</dt>
+          <dd>변환하는 동안은 화면이 꺼지지 않게 해 둡니다. 다른 앱으로 넘어가면 브라우저가 작업을 멈출 수 있으니 끝날 때까지 이 화면을 열어 두세요. 긴 녹음은 Wi-Fi에서 하면 좋습니다.</dd>
+          <dt>어떤 파일을 넣을 수 있나요?</dt>
+          <dd>갤럭시 녹음 앱의 m4a, mp3, wav, aac, ogg·opus, webm, flac, 동영상(mp4)의 소리. 통화 녹음은 <b>내 파일 → 내장 저장공간 → Recordings → Call</b>에 있습니다.</dd>
+          <dt>일부 구간이 실패했어요</dt>
+          <dd>결과 칸의 ‘실패한 구간 다시 시도’를 누르세요. 소리가 거의 없는 구간은 엉뚱한 글이 생기지 않도록 보내지 않고 건너뜁니다.</dd>
+        </dl>
+      </details>
+    </section>
+  </main>
+</div>
+
+<dialog class="dlg" id="settingsDlg" aria-labelledby="setTitle">
+  <form method="dialog" class="dlg-box" id="settingsForm">
+    <h3 id="setTitle">음성인식 엔진과 API 키</h3>
+    <div class="engine-cards">
+      <label class="ecard"><input type="radio" name="engine2" value="gemini"><span>
+        <b>Google Gemini 3.5 Transcribe</b>
+        <small>한국어 정확도가 높은 편입니다. Google 계정만 있으면 무료로 시작할 수 있습니다. 무료 등급에서는 보낸 녹음이 Google 제품 개선에 쓰일 수 있으니, 민감한 녹음은 결제를 연결한 뒤 쓰세요. 유료는 1시간 약 0.3달러.</small>
+      </span></label>
+      <label class="ecard"><input type="radio" name="engine2" value="openai"><span>
+        <b>OpenAI gpt-transcribe</b>
+        <small>유료(크레딧 선불 충전), 1시간 약 0.27달러. API 데이터를 학습에 쓰지 않고, 음성 변환 요청은 보관하지 않는다고 안내합니다. 녹음 설명(문맥)을 함께 보낼 수 있습니다.</small>
+      </span></label>
+    </div>
+
+    <div class="keybox" id="gKeyBox">
+      <label for="gKey"><b>Gemini API 키</b> <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">키 만들기 ↗</a></label>
+      <div class="keyrow">
+        <input id="gKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="AIza로 시작하는 키">
+        <button class="btn small" type="button" data-reveal="gKey">보기</button>
+        <button class="btn small" type="button" data-check="gemini">확인</button>
+      </div>
+      <p class="hint" id="gKeyMsg"></p>
+    </div>
+    <div class="keybox" id="oKeyBox">
+      <label for="oKey"><b>OpenAI API 키</b> <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">키 만들기 ↗</a></label>
+      <div class="keyrow">
+        <input id="oKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-로 시작하는 키">
+        <button class="btn small" type="button" data-reveal="oKey">보기</button>
+        <button class="btn small" type="button" data-check="openai">확인</button>
+      </div>
+      <p class="hint" id="oKeyMsg"></p>
+    </div>
+    <p class="hint">키는 이 기기의 브라우저 저장소에만 저장되고, 받아 적기를 요청할 때 해당 회사 주소로만 보냅니다.</p>
+    <div class="btn-row end">
+      <button class="btn danger" type="button" id="forgetKeys">키 지우기</button>
+      <button class="btn" type="button" id="closeSettings">닫기</button>
+      <button class="btn primary" type="submit" value="save">저장</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="dlg" id="noticeDlg" aria-labelledby="noticeTitle">
+  <form method="dialog" class="dlg-box">
+    <h3 id="noticeTitle">녹음을 보냅니다</h3>
+    <p id="noticeMsg"></p>
+    <label class="check"><input type="checkbox" id="noticeOnce"><span>이 엔진은 다음부터 묻지 않기</span></label>
+    <div class="btn-row end">
+      <button class="btn" type="submit" value="cancel">취소</button>
+      <button class="btn primary" type="submit" value="ok">보내고 변환</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="dock" id="dock" hidden>
+  <div class="dock-text"><b id="dockTitle"></b><span id="dockSub"></span></div>
+  <button class="btn primary" type="button" id="dockStart">변환 시작</button>
+  <button class="btn danger" type="button" id="dockStop" hidden>중지</button>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden><span id="toastMsg"></span><button id="toastAct" type="button" hidden></button></div>
+
+<script src="audio.js" defer></script>
+<script src="stt.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
