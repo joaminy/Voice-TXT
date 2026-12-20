@@ -1,7 +1,7 @@
 {
   "name": "음성 → TXT",
   "short_name": "음성→TXT",
-  "description": "녹음 파일을 받아 적어 텍스트(.txt)로 저장하는 앱. 한국어 인식이 정확한 음성인식 AI(Google Gemini 또는 OpenAI)를 씁니다.",
+  "description": "녹음 파일을 받아 적어 텍스트(.txt)로 저장하는 앱. 음성인식을 이 기기 안에서 돌려 무료로, 분량 제한 없이 씁니다.",
   "lang": "ko",
   "dir": "ltr",
   "id": "./",

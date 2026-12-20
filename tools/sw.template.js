@@ -1,19 +1,56 @@
 /* 음성 → TXT — 서비스 워커.
-   앱 파일(화면·소리 처리 코드·아이콘)을 기기에 보관해 빨리 열리게 한다.
-   음성인식 요청(Google·OpenAI 주소)은 이 워커를 거치지 않고 화면에서 바로 나간다.
+   1) 앱 파일(화면·소리 처리 코드·아이콘)을 기기에 보관해 빨리 열리고, 인터넷 없이도 열리게 한다.
+   2) 기기 안 음성인식에 쓰는 큰 실행 파일(vendor/, models/)은 처음 쓸 때 보관한다.
+   3) 이 앱의 응답에 ‘교차 출처 격리’ 머리글을 붙인다. 그래야 기기 안 음성인식이 CPU 여러 줄기를 쓸 수 있다.
+   4) 일꾼에는 따로 통신 제한을 건다: 음성인식 일꾼(local-worker.js)은 자기 파일과 모델 받는 곳(Hugging Face)만,
+      띄어쓰기 일꾼(spacing-worker.js)은 자기 파일만 읽을 수 있다.
+   다른 주소로 가는 요청(모델 받기, 온라인 음성인식)은 이 워커를 거치지 않는다.
    예외: Android ‘공유 → 음성→TXT’로 받은 녹음은 앱이 열릴 때까지 기기 안 임시 보관함에 잠깐 두고, 앱이 꺼내는 즉시 지운다. */
 'use strict';
 const VERSION = '__VERSION__';
 const PREFIX = 'voice-txt-app-';
 const CACHE = PREFIX + VERSION;
+const LIB_PREFIX = 'voice-txt-lib-';
+const LIB_CACHE = LIB_PREFIX + 'v1';     // 큰 파일은 한곳에 두고 파일마다 해시로 새것인지 가린다(앱을 고칠 때마다 다시 받지 않게)
 const SHARE_CACHE = 'voice-txt-share';
 // 설치할 때 모두 받는 파일 [경로, 내용 해시]
 const FILES = __FILES__;
-const HASH = new Map(FILES.map(([p, h]) => [new URL(p, self.location.href).pathname, h]));
+// 처음 쓸 때 받아 보관하는 큰 파일 [경로, 내용 해시]
+const LAZY = __LAZY__;
+const abs = (p) => new URL(p, self.location.href).pathname;
+const HASH = new Map(FILES.map(([p, h]) => [abs(p), h]));
+const LAZY_HASH = new Map(LAZY.map(([p, h]) => [abs(p), h]));
+// 일꾼마다 통신 제한: 음성인식 일꾼은 자기 파일과 모델 받는 곳만, 띄어쓰기 일꾼은 자기 파일만
+const CSP_TAIL = "; worker-src 'self' blob:; img-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'";
+const WORKER_CSP = new Map([
+  [abs('./local-worker.js'), "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co" + CSP_TAIL],
+  [abs('./spacing-worker.js'), "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; connect-src 'self' blob: data:" + CSP_TAIL]
+]);
 
 /** 합성 응답에는 형식만 남긴다(압축·길이 머리글이 실제 내용과 어긋나지 않게) */
 function plainHeaders(h) {
   return { 'Content-Type': (h && h.get('content-type')) || 'application/octet-stream' };
+}
+
+/** 교차 출처 격리 머리글을 붙인 응답으로 바꾼다 */
+function isolated(res, path) {
+  if (!res || res.type === 'opaque' || res.type === 'opaqueredirect' || res.status === 0) return res;
+  const h = new Headers(res.headers);
+  // 본문은 이미 압축이 풀린 상태로 넘어온다: 압축·길이 머리글이 실제 내용과 어긋나지 않게 뺀다
+  h.delete('Content-Encoding');
+  h.delete('Content-Length');
+  h.set('Cross-Origin-Opener-Policy', 'same-origin');
+  h.set('Cross-Origin-Embedder-Policy', 'credentialless');
+  h.set('Cross-Origin-Resource-Policy', 'same-origin');
+  if (WORKER_CSP.has(path)) h.set('Content-Security-Policy', WORKER_CSP.get(path));
+  // 모듈 스크립트와 WebAssembly는 형식(MIME)이 정확해야 실행된다. 서버가 어떻게 주든 확장자에 맞춰 바로잡는다.
+  if (res.ok) {
+    const ext = (/\.([a-z0-9]+)$/i.exec(path) || [])[1];
+    if (ext === 'mjs' || ext === 'js') h.set('Content-Type', 'text/javascript; charset=utf-8');
+    else if (ext === 'wasm') h.set('Content-Type', 'application/wasm');
+  }
+  const noBody = res.status === 204 || res.status === 205 || res.status === 304;
+  return new Response(noBody ? null : res.body, { status: res.status, statusText: res.statusText, headers: h });
 }
 
 async function sha16(buf) {
@@ -82,36 +119,72 @@ function heal() {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    // 이 앱의 옛 버전 보관함만 지운다(같은 주소의 다른 앱 보관함은 건드리지 않는다)
+    // 이 앱의 옛 버전 보관함만 지운다(같은 주소의 다른 앱 보관함, 받아 둔 음성인식 모델은 건드리지 않는다)
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k.startsWith(PREFIX) && k !== CACHE).map((k) => caches.delete(k)));
+    await Promise.all(keys.filter((k) => (k.startsWith(PREFIX) && k !== CACHE) || (k.startsWith(LIB_PREFIX) && k !== LIB_CACHE)).map((k) => caches.delete(k)));
+    // 큰 파일 보관함에서 이제 쓰지 않거나 내용이 바뀐 파일을 지운다
+    try {
+      const lib = await caches.open(LIB_CACHE);
+      for (const req of await lib.keys()) {
+        const p = new URL(req.url).pathname, r = await lib.match(req);
+        if (!LAZY_HASH.has(p) || !r || r.headers.get('X-VT-Hash') !== LAZY_HASH.get(p)) await lib.delete(req);
+      }
+    } catch (e) { /* 무시 */ }
     await self.clients.claim();
   })());
 });
 
+/** 큰 실행 파일: 보관함에 있으면 그것을, 없으면 받아서 보관하고 준다 */
+async function lazyFile(event, req, path) {
+  const lib = await caches.open(LIB_CACHE);
+  const want = LAZY_HASH.get(path);
+  const hit = await lib.match(path);
+  if (hit && hit.headers.get('X-VT-Hash') === want) return hit;
+  let res;
+  try { res = await fetch(new Request(req.url, { cache: 'no-cache' })); }
+  catch (e) { if (hit) return hit; throw e; }       // 인터넷이 없으면 옛 파일이라도 쓴다
+  if (res.ok) {
+    const copy = res.clone();
+    const keep = (async () => {
+      try {
+        const buf = await copy.arrayBuffer();
+        if ((await sha16(buf)) === want) {
+          const h = plainHeaders(copy.headers);
+          h['X-VT-Hash'] = want;
+          await lib.put(path, new Response(buf, { headers: h }));
+        }
+      } catch (e) { /* 보관하지 못해도 이번 요청은 그대로 쓴다 */ }
+    })();
+    try { event.waitUntil(keep); } catch (e) { /* 무시 */ }
+  }
+  return res;
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;   // 음성인식 요청 등 다른 주소는 건드리지 않는다
+  if (url.origin !== self.location.origin) return;   // 모델 받기·온라인 음성인식 등 다른 주소는 건드리지 않는다
   if (req.method === 'POST' && url.pathname.endsWith('/share-target')) {
     event.respondWith(receiveShare(req));
     return;
   }
   if (req.method !== 'GET') return;
+  const path = url.pathname;
   event.respondWith((async () => {
     const cache = await caches.open(CACHE);
     const hit = await cache.match(req, { ignoreSearch: true });
-    if (hit) return hit;
+    if (hit) return isolated(hit, path);
     if (req.mode === 'navigate') {
       const page = await cache.match('./index.html');
-      if (page) return page;
+      if (page) return isolated(page, path);
     }
     try {
+      if (LAZY_HASH.has(path)) return isolated(await lazyFile(event, req, path), path);
       const res = await fetch(req);
-      if (res.ok && HASH.has(url.pathname)) {
+      if (res.ok && HASH.has(path)) {
         try { event.waitUntil(heal()); } catch (e) { heal(); }
       }
-      return res;
+      return isolated(res, path);
     } catch (e) {
       return new Response('오프라인 상태입니다.', { status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
     }

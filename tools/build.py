@@ -68,11 +68,23 @@ def h16(path):
     return hashlib.sha256(open(os.path.join(APP, path), 'rb').read()).hexdigest()[:16]
 
 
-files = ['index.html', 'app.js', 'audio.js', 'stt.js', 'app.css', 'manifest.webmanifest',
+files = ['index.html', 'app.js', 'audio.js', 'stt.js', 'local.js', 'local-dsp.js', 'local-worker.js', 'spacing-worker.js', 'app.css', 'manifest.webmanifest',
+         'models/sensevoice-meta.json',
          'icons/apple-touch-icon.png', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']
+# 기기 안 음성인식에 쓰는 큰 파일: 설치할 때 받지 않고 처음 쓸 때 받아 보관한다
+lazy = ['vendor/ort/ort.wasm.min.mjs', 'vendor/ort/ort-wasm-simd-threaded.mjs', 'vendor/ort/ort-wasm-simd-threaded.wasm',
+        'vendor/tf/transformers.min.js', 'vendor/tf/ort-wasm-simd-threaded.asyncify.mjs',
+        'vendor/tf/ort-wasm-simd-threaded.asyncify.wasm.part0', 'vendor/tf/ort-wasm-simd-threaded.asyncify.wasm.part1',
+        'models/silero_vad_16k.onnx',
+        'vendor/kiwi/index.js', 'vendor/kiwi/build-args.js', 'vendor/kiwi/kiwi-builder.js', 'vendor/kiwi/kiwi.js',
+        'vendor/kiwi/build/kiwi-wasm.js', 'vendor/kiwi/kiwi-wasm.wasm',
+        'models/kiwi/cong.mdl.part0', 'models/kiwi/cong.mdl.part1', 'models/kiwi/cong.mdl.part2', 'models/kiwi/cong.mdl.part3', 'models/kiwi/multi.dict', 'models/kiwi/nounchr.mdl', 'models/kiwi/sj.morph', 'models/kiwi/default.dict', 'models/kiwi/extract.mdl',
+        'models/kiwi/combiningRule.txt', 'models/kiwi/dialect.dict', 'models/kiwi/contraction.dict', 'models/kiwi/typo.dict']
 entries = [['./', h16('index.html')]] + [['./' + f, h16(f)] for f in files]
-version = hashlib.sha256(json.dumps(entries).encode()).hexdigest()[:12]
+lazy_entries = [['./' + f, h16(f)] for f in lazy]
+version = hashlib.sha256(json.dumps(entries + lazy_entries + [h16('tools/sw.template.js')]).encode()).hexdigest()[:12]
 tpl = open(os.path.join(TOOLS, 'sw.template.js'), encoding='utf-8').read()
-sw = tpl.replace('__VERSION__', version).replace('__FILES__', json.dumps(entries, indent=0, ensure_ascii=False))
+sw = (tpl.replace('__VERSION__', version)
+      .replace('__FILES__', json.dumps(entries, indent=0, ensure_ascii=False)).replace('__LAZY__', json.dumps(lazy_entries, indent=0, ensure_ascii=False)))
 open(os.path.join(APP, 'sw.js'), 'w', encoding='utf-8', newline='\n').write(sw)
-print('빌드', BUILD_ID, '· 서비스 워커 버전', version, '· 파일', len(entries))
+print('빌드', BUILD_ID, '· 서비스 워커 버전', version, '· 파일', len(entries), '· 큰 파일', len(lazy_entries))
