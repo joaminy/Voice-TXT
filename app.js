@@ -402,6 +402,14 @@
       d.actions.appendChild(h('button', { class: 'btn primary', type: 'button', html: ICON.save + '<span>TXT 저장</span>', onclick: function () { deliver(txtFile(job.name, job.text)); } }));
       if (CAN_SHARE && !IS_IOS) d.actions.appendChild(h('button', { class: 'btn', type: 'button', html: ICON.share + '<span>공유</span>', onclick: function () { share([txtFile(job.name, job.text)]); } }));
       d.actions.appendChild(h('button', { class: 'btn', type: 'button', html: ICON.copy + '<span>복사</span>', onclick: function () { copyText(job.text); } }));
+      if (job.opts && isLocal(job.opts) && window.VTTidy && job.segs.some(function (x) { return x.status === 'ok'; })) {
+        var toSmart = job.opts.style !== 'smart';
+        d.actions.appendChild(h('button', {
+          class: 'btn', type: 'button', text: toSmart ? '읽기 좋게 보기' : '말 그대로 보기',
+          title: (toSmart ? '군말·되풀이를 뺀 글로' : '받아 적은 그대로의 글로') + ' 바꿔 봅니다(다시 받아 적지 않음)',
+          onclick: function () { switchStyle(job); }
+        }));
+      }
     }
     var c = segCounts(job);
     if (!running && c.fail && job.segs.some(function (x) { return x.status === 'fail' && (x.audio || x.pcm); })) {
@@ -625,14 +633,35 @@
     };
   }
 
-  /** 기기 안 엔진: 묶음(20~30초)마다 받은 글을 잇는다. 3초 넘게 말이 끊긴 곳에서 문단을 나눈다. */
+  var PARA_CHARS = 300;   // 읽기 좋게 다듬기: 문단이 이만큼 길어지면 다음 쉼에서 나눈다
+
+  /** 기기 안 엔진: 묶음마다 받은 글을 잇는다. 3초 넘게 말이 끊긴 곳에서 문단을 나눈다.
+      ‘읽기 좋게 다듬기’면 군말·되풀이를 빼고(tidy.js), 긴 문단은 다음 쉼에서 나누고, 시간 표시는 문단마다 붙인다.
+      받아 적은 글(seg.turns)은 그대로 두고 보여 줄 글만 만들므로, 끝난 뒤에도 두 방식을 바로 바꿔 볼 수 있다. */
   function composeLocal(job) {
-    var s = job.opts, total = job.duration || 0, out = [], para = [], prevEnd = null;
+    var s = job.opts, total = job.duration || 0, out = [], para = [], paraLen = 0, paraStart = 0, prevEnd = null;
+    var smart = s.style === 'smart' && !!window.VTTidy;
+    var cache = smart ? (job.tidyCache || (job.tidyCache = new Map())) : null;
+    var stats = { fillers: 0, repeats: 0 };
+    function tidied(raw) {
+      var hit = cache.get(raw);
+      if (!hit) {
+        var st = {};
+        hit = { text: VTTidy.endSentence(VTTidy.tidy(raw, st)), fillers: st.fillers || 0, repeats: st.repeats || 0 };
+        cache.set(raw, hit);
+      }
+      stats.fillers += hit.fillers; stats.repeats += hit.repeats;
+      return hit.text;
+    }
     function flush() {
       if (!para.length) return;
       var t = para.join(' ').replace(/[ \t]+/g, ' ').trim();
-      if (t) out.push(s.lineBreaks ? splitSentences(t) : t);
-      para = [];
+      if (smart && t) t = tidied(t);
+      if (t) {
+        if (s.lineBreaks) t = splitSentences(t);
+        out.push(smart && s.timestamps ? '[' + ts(paraStart, total) + '] ' + t : t);
+      }
+      para = []; paraLen = 0;
     }
     job.segs.forEach(function (seg) {
       if (seg.status === 'fail') {
@@ -643,16 +672,44 @@
       }
       if (seg.status !== 'ok') return;
       var text = seg.turns.map(function (t) { return t.text; }).join(' ').replace(/[ \t]+/g, ' ').trim();
-      if (s.timestamps) {
+      if (s.timestamps && !smart) {
         out.push('[' + ts(seg.start, total) + '] ' + (s.lineBreaks ? splitSentences(text) : text));
       } else {
-        if (prevEnd != null && seg.start - prevEnd >= 3) flush();
-        para.push(text);
+        if (prevEnd != null && (seg.start - prevEnd >= 3 || (smart && paraLen >= PARA_CHARS))) flush();
+        if (!para.length) paraStart = seg.start;
+        if (text) { para.push(text); paraLen += text.length + 1; }
       }
       prevEnd = seg.start + seg.dur;
     });
     flush();
-    return out.join(s.timestamps ? '\n' : '\n\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (smart) job.tidyStats = stats;
+    return out.join(s.timestamps && !smart ? '\n' : '\n\n').replace(/\n{3,}/g, '\n\n').trim();
+  }
+
+  /** 읽기 좋게 다듬었을 때 결과 칸에 붙이는 알림 */
+  function tidyNote(job) {
+    if (!job.opts || job.opts.style !== 'smart' || !isLocal(job.opts) || !window.VTTidy) return null;
+    var st = job.tidyStats || {}, what = [];
+    if (st.fillers) what.push('군말 ' + st.fillers + '곳');
+    if (st.repeats) what.push('되풀이 ' + st.repeats + '곳');
+    return { kind: 'info', tag: 'tidy', text: '읽기 좋게 다듬었습니다' + (what.length ? '(' + what.join(', ') + '을 뺌)' : '(뺄 군말·되풀이는 없었습니다)') + '. 결과 아래 ‘말 그대로 보기’로 받아 적은 그대로의 글을 볼 수 있습니다.' };
+  }
+
+  /** 기기 안 결과: 다시 받아 적지 않고 ‘말 그대로’와 ‘읽기 좋게’를 바꿔 보여 준다 */
+  async function switchStyle(job) {
+    if (job.status === 'running' || !job.opts) return;
+    if (job.edited && !(await askConfirm('직접 고친 내용이 사라집니다', '받아 적은 글을 직접 고친 내용이 있습니다. 보기 방식을 바꾸면 고친 내용은 사라지고, 받아 적은 글로 새로 만듭니다.', '바꾸기'))) return;
+    var smart = job.opts.style !== 'smart';
+    job.opts = Object.assign({}, job.opts, { style: smart ? 'smart' : 'verbatim' });
+    job.text = compose(job);
+    job.edited = false;
+    job.notes = (job.notes || []).filter(function (n) { return n.tag !== 'tidy'; });
+    var tn = tidyNote(job);
+    if (tn) job.notes.push(tn);
+    if (job.dom) job.dom.ta.value = job.text;
+    drawJob(job);
+    if (job.histId) saveHistory(job);
+    toast(smart ? '군말·되풀이를 뺀 글로 바꿨습니다.' : '받아 적은 그대로의 글로 바꿨습니다.');
   }
 
   function compose(job) {
@@ -889,7 +946,7 @@
     var ctl = new AbortController();
     state.ctl = ctl;
     job.status = 'running'; job.phase = 'model'; job.modelProg = null; job.decodeFrac = 0; job.segs = []; job.text = ''; job.notes = [];
-    job.opts = s; job.edited = false; job.histId = null; job.histCreated = null; job.elapsed = 0; job.fixes = null; job.speedX = 0; job.tAsr0 = 0; job.autoLang = '';
+    job.opts = s; job.edited = false; job.histId = null; job.histCreated = null; job.elapsed = 0; job.fixes = null; job.speedX = 0; job.tAsr0 = 0; job.autoLang = ''; job.tidyCache = null; job.tidyStats = null;
     var t0 = Date.now();
     var onAbort = function () { L.kill(); };
     ctl.signal.addEventListener('abort', onAbort, { once: true });
@@ -1045,6 +1102,8 @@
     }
     if (info.oneThread) notes.push({ kind: 'warn', text: '이 기기에서는 CPU 여러 줄기로 올리지 못해 한 줄기로 돌렸습니다. 그래서 느립니다. 다른 앱을 닫고 앱을 다시 열면 나아질 수 있습니다.' });
     if (job.autoLang && m && m.kind === 'whisper') notes.push({ kind: 'info', text: '말하는 언어를 자동으로 감지했습니다: ' + job.autoLang + (job.autoLang === 'ko' ? '(한국어)' : job.autoLang === 'en' ? '(영어)' : '') + '. 틀렸으면 ‘말하는 언어’를 한국어로 바꿔 다시 변환하세요.' });
+    var tn = tidyNote(job);
+    if (tn) notes.push(tn);
     if (job.spacingError) notes.push({ kind: 'warn', text: '띄어쓰기를 다듬지 못했습니다(' + job.spacingError + '). 받아 적은 글은 그대로입니다.' });
     if (m && m.kind === 'sense' && vocabList(job.opts).length) notes.push({ kind: 'info', text: '빠른 엔진은 단어 힌트로 인식을 돕지는 못합니다(띄어쓰기를 다듬을 때 그 낱말을 쪼개지 않는 데만 씁니다). 계속 틀리는 말은 ‘고쳐 쓰기 목록’에 적어 두세요.' });
     if (m && m.kind === 'sense' && job.opts.lang !== 'auto' && /[\u3040-\u30ff\u4e00-\u9fff]/.test(job.text)) notes.push({ kind: 'warn', text: '한자·일본 글자가 섞여 나온 곳이 있습니다. 그 부분은 소리가 잘 들리지 않은 곳일 수 있으니 원본을 들어 확인하세요.' });
@@ -1202,6 +1261,13 @@
 
   /* ---------- 설정 화면 ---------- */
 
+  var STYLE_TEXT = {
+    gemVerb: '‘음, 어’ 같은 군말과 반복까지 그대로 적습니다. 기록·인용용.',
+    gemSmart: '군말·반복을 빼고 문단을 나눕니다. 화자 구분과 함께 쓸 수 없습니다.',
+    localVerb: '엔진이 받아 적은 그대로 둡니다. 기록·인용용. (엔진이 원래 군말 일부를 적지 않기도 합니다)',
+    localSmart: '‘음, 어’ 같은 군말과 되풀이한 말(‘제가 제가’)을 빼고 문단으로 묶습니다. 빼기만 하고 문장은 고쳐 쓰지 않습니다. 끝난 뒤 결과에서 말 그대로와 바꿔 볼 수 있습니다.'
+  };
+
   function syncOptionUi() {
     var s = state.settings, gem = s.engine === 'gemini', local = isLocal(s);
     $$('input[name="engine"]').forEach(function (r) { r.checked = r.value === s.engine; });
@@ -1224,8 +1290,12 @@
     $('#optTimes').checked = s.timestamps;
     $('#optLines').checked = s.lineBreaks;
     $('#optWin').checked = s.windows;
-    $$('input[name="style"]').forEach(function (r) { r.checked = r.value === s.style; r.disabled = !gem || (s.speakers && r.value === 'smart'); });
-    $('#styleField').hidden = !gem;
+    var styleOn = gem || local;
+    $$('input[name="style"]').forEach(function (r) { r.checked = r.value === s.style; r.disabled = !styleOn || (gem && s.speakers && r.value === 'smart'); });
+    $('#styleField').hidden = !styleOn;
+    $('#styleFor').textContent = local ? '(기기 안 엔진)' : '(Gemini)';
+    $('#styleVerbDesc').textContent = local ? STYLE_TEXT.localVerb : STYLE_TEXT.gemVerb;
+    $('#styleSmartDesc').textContent = local ? STYLE_TEXT.localSmart : STYLE_TEXT.gemSmart;
     $('#contextField').hidden = s.engine !== 'openai';
     $('#vocabNote').hidden = !(gem && s.speakers);
     $('#vocabHelp').textContent = local && s.localKind === 'sense'
@@ -1236,7 +1306,7 @@
     $$('input[name="upload"]').forEach(function (r) { r.checked = r.value === s.upload; });
     if (document.activeElement !== $('#optGModel')) $('#optGModel').value = s.geminiModel;
     if (document.activeElement !== $('#optOModel')) $('#optOModel').value = s.openaiModel;
-    $('#timesNote').textContent = local ? (s.localKind === 'whisper' ? '(20~30초마다 [12:34])' : '(말이 끊길 때마다 [12:34])') : gem && s.speakers ? '(말이 바뀔 때마다 [12:34])' : '(약 3분마다 [12:34] — 그만큼 구간이 짧아집니다)';
+    $('#timesNote').textContent = local ? (s.style === 'smart' ? '(문단마다 [12:34])' : s.localKind === 'whisper' ? '(20~30초마다 [12:34])' : '(말이 끊길 때마다 [12:34])') : gem && s.speakers ? '(말이 바뀔 때마다 [12:34])' : '(약 3분마다 [12:34] — 그만큼 구간이 짧아집니다)';
     $('#privacyText').textContent = local
       ? '녹음은 이 기기 밖으로 나가지 않습니다. 받아 적은 글도 이 기기에만 보관합니다.'
       : '온라인 엔진: 녹음을 ' + (gem ? 'Google' : 'OpenAI') + '로 보내 받아 적습니다. 받아 적은 글은 이 기기에만 보관합니다.';

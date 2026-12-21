@@ -68,7 +68,7 @@ def h16(path):
     return hashlib.sha256(open(os.path.join(APP, path), 'rb').read()).hexdigest()[:16]
 
 
-files = ['index.html', 'app.js', 'audio.js', 'stt.js', 'local.js', 'local-dsp.js', 'local-worker.js', 'spacing-worker.js', 'app.css', 'manifest.webmanifest',
+files = ['index.html', 'app.js', 'audio.js', 'stt.js', 'local.js', 'tidy.js', 'local-dsp.js', 'local-worker.js', 'spacing-worker.js', 'app.css', 'manifest.webmanifest',
          'models/sensevoice-meta.json',
          'icons/apple-touch-icon.png', 'icons/favicon-32.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png']
 # 기기 안 음성인식에 쓰는 큰 파일: 설치할 때 받지 않고 처음 쓸 때 받아 보관한다

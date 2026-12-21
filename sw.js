@@ -7,7 +7,7 @@
    다른 주소로 가는 요청(모델 받기, 온라인 음성인식)은 이 워커를 거치지 않는다.
    예외: Android ‘공유 → 음성→TXT’로 받은 녹음은 앱이 열릴 때까지 기기 안 임시 보관함에 잠깐 두고, 앱이 꺼내는 즉시 지운다. */
 'use strict';
-const VERSION = '6fa9a2ae3048';
+const VERSION = 'd326ea24cb89';
 const PREFIX = 'voice-txt-app-';
 const CACHE = PREFIX + VERSION;
 const LIB_PREFIX = 'voice-txt-lib-';
@@ -17,15 +17,15 @@ const SHARE_CACHE = 'voice-txt-share';
 const FILES = [
 [
 "./",
-"0d3ef5354b2f5f39"
+"5d3438624cb55403"
 ],
 [
 "./index.html",
-"0d3ef5354b2f5f39"
+"5d3438624cb55403"
 ],
 [
 "./app.js",
-"afe34d3f8a03c990"
+"915a7f13f46221ce"
 ],
 [
 "./audio.js",
@@ -38,6 +38,10 @@ const FILES = [
 [
 "./local.js",
 "0ddb912fe000ab92"
+],
+[
+"./tidy.js",
+"bfcb88e4aeb79718"
 ],
 [
 "./local-dsp.js",
